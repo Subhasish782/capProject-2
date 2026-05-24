@@ -1,0 +1,104 @@
+# Integrate NLP Notebook Logic into the Next.js App
+
+## Background
+
+Your project has a **placeholder** `utils/aiApi.ts` that returns dummy text. Your NLP notebook (`nlp/Capstone2_NLP.ipynb`) contains the real AI pipeline:
+
+1. **Text cleaning** — whitespace normalization
+2. **Translation to English** — using `deep-translator` (Google Translate API)
+3. **Sentiment analysis** — using HuggingFace `cardiffnlp/twitter-xlm-roberta-base-sentiment`
+4. **Multi-language support** — English, Hindi, Bengali, Odia, Sanskrit
+
+The current app supports 3 task types: **Translation**, **Sentiment**, and **Chat**. The NLP notebook implements **Translation** (translate to English) and **Sentiment** (predict sentiment with confidence). We need to wire these in and provide a reasonable Chat handler too.
+
+## Proposed Architecture
+
+Since the HuggingFace model (`cardiffnlp/twitter-xlm-roberta-base-sentiment`) and `deep-translator` are Python libraries, we can't run them directly in Node.js. The cleanest approach is:
+
+### Option A: Python Flask/FastAPI Microservice (Recommended)
+Create a lightweight Python API server (`nlp/server.py`) that exposes the notebook's logic as HTTP endpoints. The Next.js `aiApi.ts` calls this Python server.
+
+```
+Browser → Next.js API (/api/submitInput) → aiApi.ts → Python NLP Server (localhost:5000) → Response
+```
+
+### Option B: Use HuggingFace Inference API (cloud, no Python needed)
+Call HuggingFace's hosted inference API directly from `aiApi.ts` via `fetch`. No local Python server needed, but requires internet and a free HuggingFace API token.
+
+> [!IMPORTANT]
+> **Which option do you prefer?**
+> - **Option A** — Local Python server (more control, works offline, exactly matches your notebook)
+> - **Option B** — HuggingFace cloud API (simpler setup, no Python server to run, but needs internet + API key)
+> 
+> I recommend **Option A** since it exactly replicates your notebook logic.
+
+## Proposed Changes (Option A — Python NLP Server)
+
+### Python NLP Server
+
+#### [NEW] nlp/server.py
+A Flask server exposing 3 endpoints matching the 3 task types:
+
+| Endpoint | Task | Logic |
+|---|---|---|
+| `POST /translate` | Translation | Clean text → translate to English via `deep-translator` |
+| `POST /sentiment` | Sentiment | Clean → translate → run `cardiffnlp/twitter-xlm-roberta-base-sentiment` → return sentiment + confidence |
+| `POST /chat` | Chat | Clean → translate → run sentiment → generate a contextual summary response |
+
+The server loads the model once on startup and reuses it for all requests.
+
+#### [NEW] nlp/requirements.txt
+```
+flask
+flask-cors
+transformers
+torch
+deep-translator
+```
+
+---
+
+### Next.js Integration
+
+#### [MODIFY] [aiApi.ts](file:///c:/Users/SUBHASISH%20GIRI/Downloads/CapProject-1/utils/aiApi.ts)
+Replace the placeholder with real `fetch` calls to the Python NLP server (`http://localhost:5000`):
+
+- **Translation task** → `POST /translate` with `{text, language}`
+- **Sentiment task** → `POST /sentiment` with `{text, language}`  
+- **Chat task** → `POST /chat` with `{text, language}`
+
+Format the response nicely for display in the UI.
+
+#### [MODIFY] [.env](file:///c:/Users/SUBHASISH%20GIRI/Downloads/CapProject-1/.env)
+Add `NLP_SERVER_URL=http://localhost:5000` environment variable.
+
+---
+
+### UI Updates
+
+#### [MODIFY] [test.tsx](file:///c:/Users/SUBHASISH%20GIRI/Downloads/CapProject-1/pages/test.tsx)
+Update the description text to remove "placeholder" references since the AI is now real.
+
+#### [MODIFY] [index.tsx](file:///c:/Users/SUBHASISH%20GIRI/Downloads/CapProject-1/pages/index.tsx)
+Update hero description to reflect the working NLP integration.
+
+## How It Will Work
+
+1. **Start the Python NLP server**: `python nlp/server.py` (runs on port 5000)
+2. **Start Next.js**: `npm run dev` (runs on port 3000)
+3. User enters text in any supported language → selects task (Translation/Sentiment/Chat)
+4. Next.js calls Python server → gets real AI response → displays it
+5. User rates the output → saved to MongoDB
+
+## Verification Plan
+
+### Automated Tests
+- Start the Python server and verify each endpoint responds correctly with `curl`
+- Test each task type through the UI
+
+### Manual Verification
+- Test all 5 languages (English, Hindi, Bengali, Odia, Sanskrit) 
+- Verify Translation returns English text
+- Verify Sentiment returns label + confidence score
+- Verify Chat returns contextual response
+- Ensure feedback saves correctly to MongoDB
